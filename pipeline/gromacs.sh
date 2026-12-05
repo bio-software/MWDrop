@@ -48,7 +48,35 @@ MD_DURATION="$2"
 TARGET_FRAMES="${3:-1000}"
 REFERENCE_PDB="${4:-}"
 RUN_MOBYWAT="${5:-1}" # 1 = run MobyWat after MD (final cycle); 0 = skip (intermediate cycle)
-DT_PS="0.001" # 1 femtosecond
+DT_PS="${MWDROP_MD_DT_PS:-0.001}" # MD time step in ps (1 fs default; env-overridable for parameter studies)
+MD_CUTOFF_NM="${MWDROP_MD_CUTOFF_NM:-333.3}" # MD rlist/rcoulomb/rvdw in nm (333.3 = effectively no cutoff in vacuum)
+MD_TEMP_K="${MWDROP_MD_TEMP_K:-300}" # MD thermostat / initial-velocity temperature in K
+# Optional MD-only solute position-restraint force constant (kJ/mol/nm^2). Unset = pdb2gmx's 1000
+# in every stage (default behaviour); set = posre*.itp gets a POSRES_FC macro: 1000 for EM/CG, this value for MD.
+MD_POSRES_FC="${MWDROP_MD_POSRES_FC:-}"
+# Water model / force field for pdb2gmx (env-overridable for parameter studies). Force fields shipped
+# in pipeline/forcefields/<name>.ff are linked into the run dir, where pdb2gmx and grompp find them.
+# OPC3/OPC are not part of GROMACS' amber99sb-ildn, so they select the shipped copy amber99sb-ildn-mw.
+WATER_MODEL="${MWDROP_WATER_MODEL:-tip3p}"
+FORCE_FIELD="${MWDROP_FF:-amber99sb-ildn}"
+if [[ "$WATER_MODEL" == opc3 || "$WATER_MODEL" == opc ]] && [[ "$FORCE_FIELD" == amber99sb-ildn ]]; then
+  FORCE_FIELD="amber99sb-ildn-mw"
+fi
+# Final-iteration MD replicas: N independent runs from the same minimized structure (replica 1 = the
+# usual run with MD_SEED, replica R uses MD_SEED+R-1), run concurrently on nproc/N threads each and
+# concatenated for MobyWat. 1 = a single MD run (old behaviour). Intermediate MD always runs once.
+MD_REPLICAS="${MWDROP_MD_REPLICAS:-1}"
+MD_SEED="${MWDROP_MD_SEED:-28480426}"
+[[ "$MD_REPLICAS" =~ ^[1-9][0-9]*$ ]] || { echo "Error: MWDROP_MD_REPLICAS must be a positive integer" >&2; exit 1; }
+# trjconv -fit mode for the MobyWat trajectory (progressive | rot+trans)
+FIT_MODE="${MWDROP_FIT_MODE:-progressive}"
+if [[ -n "$MD_POSRES_FC" ]]; then
+  EM_POSRES_DEFINE=" -DPOSRES_FC=1000"
+  MD_POSRES_DEFINE=" -DPOSRES_FC=${MD_POSRES_FC}"
+else
+  EM_POSRES_DEFINE=""
+  MD_POSRES_DEFINE=""
+fi
 
 # Setup logging in the INPUT_DIR (output directory)
 LOGFILE="${INPUT_DIR}/application.LOG"
@@ -88,7 +116,7 @@ write_cg_mdp() {
 
   cat > "$OUTFILE" <<EOF
 ; Modified gromacs-cg.mdp for Pseudo-PBC
-define              = -DPOSRES -DPOSRES_WATER
+define              = -DPOSRES -DPOSRES_WATER${EM_POSRES_DEFINE}
 constraints         = none
 integrator          = cg          ; Conjugate Gradient minimization
 nsteps              = ${NSTEPS}      ; Max steps
@@ -114,7 +142,7 @@ write_md_mdp() {
   cat > "$OUTFILE" <<EOF
 ; Modified gromacs-md.mdp for Pseudo-PBC
 cpp                 = /usr/bin/cpp
-define              = -DPOSRES
+define              = -DPOSRES${MD_POSRES_DEFINE}
 constraints         = all-bonds
 integrator          = md
 dt                  = ${DT}
@@ -131,23 +159,23 @@ cutoff-scheme       = Verlet
 
 ; Pseudo-PBC / Vacuum Settings
 coulombtype         = cutoff        ; Use cutoff for vacuum
-rlist               = 333.3         ; Large cutoff for vacuum
-rcoulomb            = 333.3         ; Large cutoff for vacuum
-rvdw                = 333.3         ; Large cutoff for vacuum
+rlist               = ${MD_CUTOFF_NM}         ; Large cutoff for vacuum
+rcoulomb            = ${MD_CUTOFF_NM}         ; Large cutoff for vacuum
+rvdw                = ${MD_CUTOFF_NM}         ; Large cutoff for vacuum
 
 ; Temperature Coupling
 Tcoupl              = v-rescale
 tc-grps             = non-Water Water   ; solute vs water: works for protein and nucleic-acid systems
 tau_t               = 0.1 0.1
-ref_t               = 300 300
+ref_t               = ${MD_TEMP_K} ${MD_TEMP_K}
 energygrps          = non-Water Water
 
 ; NO Pressure Coupling for vacuum simulation
 
 gen_vel             = yes           ; Generate initial velocities
-gen_temp            = 300.0
-gen_seed            = 28480426       ; Fixed seed
-ld_seed             = 28480426
+gen_temp            = ${MD_TEMP_K}
+gen_seed            = ${MD_SEED}       ; Fixed seed (env-overridable for replicate studies)
+ld_seed             = ${MD_SEED}
 EOF
 }
 
@@ -158,7 +186,7 @@ write_st_mdp() {
   cat > "$OUTFILE" <<EOF
 ; GROMACS Minimization in Vacuum (Pseudo-PBC)
 ;
-define              = -DPOSRES -DPOSRES_WATER ; Use if you have position restraints
+define              = -DPOSRES -DPOSRES_WATER${EM_POSRES_DEFINE} ; Use if you have position restraints
 integrator          = steep                    ; Steepest descent minimization
 nsteps              = ${NSTEPS}                    ; Max steps (use more than 50k for safety)
 
@@ -198,7 +226,8 @@ ensure_chain_labels() {
 # present on both sides of the fit). Replaces the default numeric group 3, which is
 # C-alpha only for proteins (for DNA/RNA it is SOL). MobyWat does no fitting itself,
 # so this fit is what puts the frames back into the reference's coordinate frame.
-FIT_SELECTION="\"System\" all; \"Fit\" name CA \"C4'\""
+# "and not resname CA": a kept calcium ion (pdb-preprocessor.py --target) is also atom CA.
+FIT_SELECTION="\"System\" not name MW; \"Fit\" (name CA and not resname CA) or name \"C4'\""
 write_fit_index() {
   local STRUCTURE="$1"
   local NDX="$2"
@@ -207,6 +236,101 @@ write_fit_index() {
     log "ERROR: no CA or C4' atoms to fit on in $STRUCTURE"
     return 1
   fi
+}
+
+# Run MD replicas 1..N concurrently. Replica 1 writes the usual md.* files from md.tpr; replica R
+# gets gromacs-md_rR.mdp (seed MD_SEED+R-1) and md_rR.*. Each mdrun gets nproc/N OpenMP threads.
+run_md_replicas() {
+  local N="$1" R NT RC=0
+  local PIDS=()
+  NT=$(( $(nproc) / N )); (( NT >= 1 )) || NT=1
+  for ((R = 2; R <= N; R++)); do
+    sed -E "s/^((gen|ld)_seed[[:space:]]*=[[:space:]]*)[0-9]+/\1$(( MD_SEED + R - 1 ))/" gromacs-md.mdp > "gromacs-md_r$R.mdp"
+    gmx grompp -f "gromacs-md_r$R.mdp" -o "md_r$R" -po "mdout_r$R.mdp" -c after_cg.gro -r after_cg.gro -p topol.top -maxwarn 1 > "grompp_r$R.out" 2>&1 \
+      || { log "ERROR: grompp failed for MD replica $R (see grompp_r$R.out)"; return 1; }
+  done
+  log "Running $N MD replicas concurrently, $NT threads each (seeds $MD_SEED..$(( MD_SEED + N - 1 )))"
+  gmx mdrun -nt "$NT" -s md -o md.trr -c after_md.gro -g md.log -e ener.edr -cpo state.cpt > mdrun_r1.out 2>&1 &
+  PIDS+=("$!")
+  for ((R = 2; R <= N; R++)); do
+    gmx mdrun -nt "$NT" -s "md_r$R" -o "md_r$R.trr" -c "after_md_r$R.gro" -g "md_r$R.log" -e "ener_r$R.edr" -cpo "state_r$R.cpt" > "mdrun_r$R.out" 2>&1 &
+    PIDS+=("$!")
+  done
+  for R in "${!PIDS[@]}"; do
+    wait "${PIDS[$R]}" || { log "ERROR: mdrun failed for MD replica $(( R + 1 )) (see mdrun_r$(( R + 1 )).out)"; RC=1; }
+  done
+  return "$RC"
+}
+
+# Append replicas 2..N to pbc3.xtc (replica 1). Each replica goes through the same whole/cluster/compact
+# steps; its frame 0 (the shared start structure, already in replica 1) is skipped.
+concat_md_replicas() {
+  (( MD_REPLICAS > 1 )) || return 0
+  local R B_PS
+  local PARTS=(pbc3.xtc)
+  B_PS="$(awk -v s="$SAVE_INTERVAL_PS" 'BEGIN { printf "%.6f", s / 2 }')"
+  for ((R = 2; R <= MD_REPLICAS; R++)); do
+    printf '0\n' | gmx trjconv -f "md_r$R.trr" -s md.tpr -o "pbc1_r$R.xtc" -pbc whole -b "$B_PS" || return 1
+    printf 'non-Water\n0\n' | gmx trjconv -f "pbc1_r$R.xtc" -s md.tpr -o "pbc2_r$R.xtc" -pbc cluster || return 1
+    printf 'non-Water\n0\n' | gmx trjconv -f "pbc2_r$R.xtc" -s md.tpr -o "pbc3_r$R.xtc" -center -pbc mol -ur compact || return 1
+    PARTS+=("pbc3_r$R.xtc")
+  done
+  gmx trjcat -f "${PARTS[@]}" -cat -o pbc3_all.xtc || return 1
+  mv -f pbc3_all.xtc pbc3.xtc
+  MOBYWAT_FRAMES=$(( MOBYWAT_FRAMES * MD_REPLICAS ))
+  log "Concatenated $MD_REPLICAS MD replicas into pbc3.xtc (MobyWat range 1-$MOBYWAT_FRAMES)"
+}
+
+## Ion masses for the crystal ions pdb-preprocessor.py keeps (opt out: MWDROP_KEEP_IONS=0)
+#
+# `gmx trjconv -s fit.pdb -fit` needs a mass for every atom. With a PDB as the structure
+# GROMACS looks masses up in atommass.dat by residue/atom name, and the default file lists
+# the ions only by element ("Mg", "Zn"), so a kept MG ion gets no mass and the fit aborts.
+# GROMACS reads a library file from the working directory before its own copy, so we
+# write a local atommass.dat = the default file + exact ion entries. The masses are the
+# default file's own element values; they only let the step run, since the fit itself
+# uses the CA / C4' "Fit" group.
+
+# Succeeds when the PDB contains an ion that needs an explicit atommass.dat entry
+# (K is left out: the default file already has a "K" entry).
+has_ions() {
+  local PDB="$1"
+  awk '/^(ATOM|HETATM)/ {
+         res = substr($0, 18, 3); gsub(/ /, "", res)
+         if (res ~ /^(MG|ZN|NA|CA|CL)$/) found = 1
+       }
+       END { exit !found }' "$PDB"
+}
+
+# Path of the atommass.dat shipped with the installed GROMACS.
+default_atommass_file() {
+  local GMX_PREFIX
+  GMX_PREFIX="$(gmx --version 2>/dev/null | awk -F': *' '/^Data prefix/ {print $2; exit}')"
+  printf '%s/top/atommass.dat' "${GMXDATA:-$GMX_PREFIX/share/gromacs}"
+}
+
+write_atommass_dat() {
+  local OUTFILE="$INPUT_DIR/atommass.dat"
+  local DEFAULT_FILE
+  DEFAULT_FILE="$(default_atommass_file)"
+  [[ -f "$DEFAULT_FILE" ]] || { log "ERROR: default atommass.dat not found: $DEFAULT_FILE"; return 1; }
+
+  cat "$DEFAULT_FILE" > "$OUTFILE"
+  cat >> "$OUTFILE" <<EOF
+; --- added by mwdrop gromacs.sh: kept crystal ions (residue name, atom name, mass) ---
+MG   MG   24.30500   ; magnesium
+ZN   ZN   65.39000   ; zinc
+NA   NA   22.98970   ; sodium
+CA   CA   40.07800   ; calcium (without this, atom CA would match carbon)
+CL   CL   35.45300   ; chloride
+EOF
+}
+
+ensure_ion_masses() {
+  local PDB="$1"
+  has_ions "$PDB" || return 0
+  write_atommass_dat
+  log "Wrote local atommass.dat with ion masses (ions present in $PDB)"
 }
 
 write_runtime() {
@@ -226,7 +350,34 @@ run_step "$SCRIPT_DIR"/format_pdb.py "$INPUT_PDB"
 
 # --- 1. SETUP ---
 log "Step 1: Running pdb2gmx (generate topology and initial structure)"
-run_step gmx pdb2gmx -water tip3p -ff amber99sb-ildn -ignh -f "$INPUT_ABS" -o conf.gro
+log "WATER_MODEL=$WATER_MODEL FORCE_FIELD=$FORCE_FIELD FIT_MODE=$FIT_MODE"
+if [[ -d "$SCRIPT_DIR/forcefields/$FORCE_FIELD.ff" ]]; then
+  ln -sfn "$SCRIPT_DIR/forcefields/$FORCE_FIELD.ff" "$INPUT_DIR/$FORCE_FIELD.ff"
+fi
+run_step gmx pdb2gmx -water "$WATER_MODEL" -ff "$FORCE_FIELD" -ignh -f "$INPUT_ABS" -o conf.gro
+# 4-site water (tip4p, tip4pew, opc): pdb2gmx names the residue HO4, which residuetypes.dat does not
+# list as water (so the default "Water"/"non-Water" groups would be wrong), and adds a massless MW site.
+# Rename HO4 -> SOL, and keep MW out of every PDB/trajectory handed to wdrop or MobyWat: MobyWat
+# treats every non-H water atom within -dmax of the target as a water position, so MW would count twice.
+FOUR_SITE_WATER=0
+if grep -q '^.\{5\}HO4 ' conf.gro; then
+  FOUR_SITE_WATER=1
+  sed -i -E 's/^(.{5})HO4  /\1SOL  /' conf.gro
+  log "4-site water: renamed HO4 -> SOL in conf.gro; MW sites are left out of next_step.pdb and the MobyWat input"
+fi
+OUT_NDX_ARGS=()
+OUT_GROUP="0"
+write_out_index() {
+  (( FOUR_SITE_WATER )) || return 0
+  gmx select -s "$1" -on out.ndx -select '"non-Water" not resname SOL; "System" not name MW'
+  OUT_NDX_ARGS=(-n out.ndx)
+  OUT_GROUP="System"
+}
+if [[ -n "$MD_POSRES_FC" ]]; then
+  log "MWDROP_MD_POSRES_FC=$MD_POSRES_FC: MD solute restraint constant (EM/CG keep 1000)"
+  sed -i -E 's/^([[:space:]]*[0-9]+[[:space:]]+1)[[:space:]]+1000[[:space:]]+1000[[:space:]]+1000[[:space:]]*$/\1 POSRES_FC POSRES_FC POSRES_FC/' posre*.itp
+fi
+log "MD_TEMP_K=$MD_TEMP_K"
 
 # --- 2. PREPARATION FOR PSEUDO-PBC ---
 log "Step 2: Running editconf (prepare large cubic box for pseudo-PBC)"
@@ -280,7 +431,11 @@ if md_enabled "$MD_DURATION"; then
   run_step gmx grompp -f "$INPUT_DIR/gromacs-md.mdp" -o md -c after_cg.gro -r after_cg.gro -p topol.top -maxwarn 1
 
   log "Step 5b: Running mdrun for molecular dynamics"
-  run_step gmx mdrun -v -s md -o md.trr -c after_md.gro -g md.log
+  if should_run_mobywat "$MD_DURATION" "$RUN_MOBYWAT" && (( MD_REPLICAS > 1 )); then
+    run_step run_md_replicas "$MD_REPLICAS"
+  else
+    run_step gmx mdrun -v -s md -o md.trr -c after_md.gro -g md.log
+  fi
 
   # --- 6. POST-PROCESSING (Cleaning up the trajectory) ---
   log "Step 6a: Running trjconv for PBC correction (pbc whole)"
@@ -296,16 +451,18 @@ EOF
 
   log "Step 6c: Creating final frame PDB file"
   END_PS="$TOTAL_TIME_PS" # We need this because we introduced time params
-  run_step gmx trjconv -f system_compact.xtc -s md.tpr -o next_step.pdb -b "$END_PS" -e "$END_PS" <<EOF
-0
+  run_step write_out_index md.tpr
+  run_step gmx trjconv -f system_compact.xtc -s md.tpr "${OUT_NDX_ARGS[@]}" -o next_step.pdb -b "$END_PS" -e "$END_PS" <<EOF
+$OUT_GROUP
 EOF
 else
   log "Step 5-6: MD disabled (MD_DURATION=0); recentering CG-minimized structure as final frame"
 
   # center protein (group 1), compact, move box origin to zero, output System (group 0)
-  run_step gmx trjconv -f after_cg.gro -s cg.tpr -o next_step.pdb -center -pbc mol -ur compact -boxcenter zero <<EOF
+  run_step write_out_index cg.tpr
+  run_step gmx trjconv -f after_cg.gro -s cg.tpr "${OUT_NDX_ARGS[@]}" -o next_step.pdb -center -pbc mol -ur compact -boxcenter zero <<EOF
 non-Water
-0
+$OUT_GROUP
 EOF
 fi
 
@@ -350,6 +507,7 @@ EOF
 non-Water
 0
 EOF
+  run_step concat_md_replicas
 
   run_step write_fit_index system_ref.pdb fit_ref.ndx
   run_step write_fit_index md.tpr fit_tpr.ndx
@@ -360,13 +518,14 @@ Fit
 EOF
 
   run_step ensure_chain_labels fit.pdb
+  run_step ensure_ion_masses fit.pdb
 
-  run_step gmx trjconv -f pbc3.xtc -s fit.pdb -n fit_tpr.ndx -o system.xtc -fit progressive << EOF
+  run_step gmx trjconv -f pbc3.xtc -s fit.pdb -n fit_tpr.ndx -o system.xtc -fit "$FIT_MODE" << EOF
 Fit
 System
 EOF
 
-  run_step gmx trjconv -f pbc3.xtc -s fit.pdb -n fit_tpr.ndx -o system_tpy.pdb -b 0 -e 0 -fit progressive << EOF
+  run_step gmx trjconv -f pbc3.xtc -s fit.pdb -n fit_tpr.ndx -o system_tpy.pdb -b 0 -e 0 -fit "$FIT_MODE" << EOF
 Fit
 System
 EOF
@@ -400,15 +559,16 @@ EOF
 non-Water
 0
 EOF
+  run_step concat_md_replicas
 
   run_step write_fit_index md.tpr fit_tpr.ndx
 
-  run_step gmx trjconv -f pbc3.xtc -s md.tpr -n fit_tpr.ndx -o system.xtc -fit progressive << EOF
+  run_step gmx trjconv -f pbc3.xtc -s md.tpr -n fit_tpr.ndx -o system.xtc -fit "$FIT_MODE" << EOF
 Fit
 System
 EOF
 
-  run_step gmx trjconv -f pbc3.xtc -s md.tpr -n fit_tpr.ndx -o system_tpy.pdb -b 0 -e 0 -fit progressive << EOF
+  run_step gmx trjconv -f pbc3.xtc -s md.tpr -n fit_tpr.ndx -o system_tpy.pdb -b 0 -e 0 -fit "$FIT_MODE" << EOF
 Fit
 System
 EOF

@@ -99,6 +99,10 @@ COMBOS=(
   "gromacs --layers 5 --intermediate-md-ns 0 --final-md-ns 0.01"
   "tinker --layers 5 --intermediate-md-ns 0 --final-md-ns 0.01"
 )
+# RESEARCH_COMBOS (one combo per line) replaces the list above, for parameter sweeps.
+if [[ -n "${RESEARCH_COMBOS:-}" ]]; then
+  mapfile -t COMBOS < <(printf '%s\n' "$RESEARCH_COMBOS" | sed '/^[[:space:]]*$/d')
+fi
 
 # MobyWat's B-factor limit (-bmax default): only reference waters below it count,
 # both in the SR denominator and as matches.

@@ -43,13 +43,13 @@ MWDROP needs the patched MobyWat fork, [bio-software/MobyWat](https://github.com
 original 1.1 release from mobywat.com. The fork exits non-zero on errors, accepts `MOBYWAT_RMS_ATOM` and supports DNA/RNA
 targets. `mobywat/install.sh` clones it, builds it with `make` and installs it into `~/bin` with `make install`.
 
-By default it builds `main`. Set `MOBYWAT_REF` to build a specific branch, tag or commit instead. The main installer skips
-`mobywat` when any `mobywat` is already on the `PATH`, including the original release, so re-run the MobyWat installer
-directly to replace or update it:
+By default it builds the latest `main`. Unlike the other components, the main installer always runs it, replacing any
+`mobywat` already on the `PATH` (including the original release), so every run of the installer updates MobyWat. Set
+`MOBYWAT_REF` to build a specific branch, tag or commit instead:
 
 ```bash
 bash installer/mobywat/install.sh
-MOBYWAT_REF=7495847 bash installer/mobywat/install.sh
+MOBYWAT_REF=<commit> bash installer/mobywat/install.sh
 ```
 
 ## Optional Tinker9-GPU install
@@ -118,6 +118,6 @@ Adjust the example paths if your top-level installer has a different filename or
 
 ## Notes
 
-- The installer is idempotent for already installed components: if a command or module is already present, it reports `[OK]` and skips the matching child installer.
+- The installer is idempotent for already installed components: if a command or module is already present, it reports `[OK]` and skips the matching child installer. MobyWat is the exception: it is always rebuilt from the latest `bio-software/MobyWat`.
 - The script performs a final verification pass after all installation attempts, so partial failures are reported clearly.
 - The Python module check is intentionally isolated in a subshell so the parent shell environment is not polluted by virtual environment activation.

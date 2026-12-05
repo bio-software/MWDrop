@@ -6,6 +6,85 @@ Commit `a218381` plus the uncommitted `tc-grps` fix described in §2 (step G5).
 MobyWat source findings: `/home/hangb/mobywat/MOBYWAT_NUCLEIC_ACIDS_REPORT.md` (MobyWat 1.1,
 source review + synthetic-DNA tests), cross-checked here on the real 1VZK trajectory (§4).
 
+## 10-structure X-ray benchmark (2026-11-24)
+
+Set: `/home/hangb/research/nucleicacid/1124_xray/` (5 DNA + 5 RNA, X-ray ≤ 2.0 Å, picked for edge
+cases; the reason for each pick is in its `SELECTION.md`). Run with `research.sh`, both combos at
+5 layers / final MD 0.01 ns, `TINKER_GPU=1` (RTX 4070), sequentially; rows in
+`1124_xray/research_history.csv`, logs `research_run1.log` (+ `research_run2_1J9H.log`, the
+GROMACS re-run of 1J9H after the fix below). Commit `4fa4b35` plus the uncommitted fixes listed here.
+
+| PDB | Type | GROMACS SR MER / IDa / IDe / POS | Tinker GPU SR MER / IDa / IDe / POS | Ref. waters | RMSD avg G / T (Å) | Runtime G / T (s) |
+|---|---|---|---|---|---|---|
+| 1D45 | DNA | 67.2 / 62.1 / 69.0 / 65.5 | 67.2 / 67.2 / 65.5 / 65.5 | 58 | 0.229 / 0.046 | 32 / 608 |
+| 1J9H | RNA + CBR | 66.1 / 67.0 / 65.2 / 63.5 (after fix) | 71.3 / 72.2 / 71.3 / 71.3 | 115 | 0.216 / 0.044 | 48 / 942 |
+| 2GW0 | DNA, 8 chains | 69.5 / 72.5 / 71.8 / 70.2 | 61.8 / 60.3 / 59.5 / 60.3 | 131 | 0.244 / 0.045 | 56 / 1313 |
+| 3DW5 | RNA + OMU | 67.7 / 72.0 / 72.0 / 66.7 | 76.3 / 75.3 / 77.4 / 76.3 | 93 | 0.213 / 0.047 | 35 / 669 |
+| 3OPI | DNA + 7DA | 63.9 / 70.8 / 69.4 / 63.9 | 79.2 / 77.8 / 76.4 / 76.4 | 72 | 0.240 / 0.047 | 30 / 574 |
+| 463D | DNA, 5′-P | 71.4 / 64.3 / 71.4 / 71.4 | 71.4 / 71.4 / 78.6 / 71.4 | 14 | 0.226 / 0.048 | 29 / 582 |
+| 4U5M | DNA, 1 strand | 67.5 / 65.0 / 67.5 / 67.5 | 62.5 / 70.0 / 70.0 / 62.5 | 40 | 0.224 / 0.046 | 28 / 578 |
+| 5DHC | RNA + LNA, 5′-P | 72.0 / 70.7 / 73.3 / 72.0 | 70.0 / 74.0 / 73.3 / 68.7 | 150 | 0.215 / 0.047 | 59 / 1240 |
+| 7EOG | RNA, 5′-P | 62.5 / 60.0 / 61.7 / 61.7 | 71.7 / 70.0 / 70.8 / 71.7 | 120 | 0.232 / 0.046 | 59 / 1303 |
+| 8HZK | RNA, 5′-P | 52.4 / 57.1 / 52.4 / 47.6 | 52.4 / 47.6 / 47.6 / 52.4 | 42 | 0.235 / 0.047 | 106 / 2428 |
+
+All 20 runs end with `failure=0` (1J9H GROMACS only after fix 2). "Ref. waters" is `sr_denominator`,
+MobyWat's *Waters below B-factor limit*: reference waters within 3.5 Å of the target (*Selected
+surface waters*) **and** B < 30, so it is below `research.sh`'s pre-flight count (all crystal waters
+with B < 30, e.g. 5DHC 212 → 150): by design, not a defect. Runtimes are `total_runtime_seconds`,
+which leaves out the second (Analysis) MobyWat run.
+
+### Defects found and fixed (uncommitted)
+
+1. **5′-terminal phosphate → `pdb2gmx` abort** (severity high: any DNA/RNA chain whose first
+   nucleotide keeps its phosphate; 1A4D, 463D, 5DHC, 7EOG, 8HZK here). AMBER's `*5`/`*N` rtp entries
+   start at O5′. `pdb-preprocessor.py --target` now deletes `P`/`OP1`/`OP2`/`OP3` from the first
+   nucleotide of every chain (`strip_five_prime_phosphates()`); Tinker's `pdbxyz` already dropped
+   them, so both engines see the same system. All four 5′-P entries above now run on GROMACS.
+2. **Mixed DNA/RNA chain → `pdb2gmx` abort** (severity medium: modified nucleotides whose MODRES
+   parent is of the other type; 1J9H, CBR = 5-bromo-2′-deoxy-C → `DC` inside RNA chains: *"The
+   residues in the chain G1--C9 do not have a consistent type … residue DC7 is of type 'DNA'"*).
+   `pdb-preprocessor.py --target` now converts the minority residues of a mixed chain to the chain's
+   majority type (`unify_nucleic_chain_types()`, before `findMissingAtoms`, which then builds O2′ /
+   the thymine C7; O2′ resp. C7 are deleted in the other direction) and logs each conversion.
+   1J9H's CBR becomes `C` (an O2′ is added on that one nucleotide). The 1J9H Tinker row was produced
+   before this fix (Tinker accepted the `DC`), so 1J9H's two rows differ in that one residue.
+3. **Failing step left no error text in `application.LOG`** (severity medium, diagnosability).
+   `run_step` now tees each step's stdout and stderr to temp files and, on failure, logs
+   `FAILED (rc=N): <cmd>` plus the last 20 lines of each stream; the scripts' EXIT traps report a
+   step killed by `set -e` (`report_unfinished_step`). Verified: the 1J9H run1 log holds the
+   `pdb2gmx` fatal error verbatim.
+4. **NMR / water-less inputs spent a full run and wrote a failed row** (severity low).
+   `research.sh` now skips a PDB without crystal waters with B < 30 (`WARNING: skipping …`, no CSV
+   row) — 135D and 1A4D of `1123_test`.
+
+### Open (not fixed)
+
+- **Modified nucleotides without MODRES are deleted** (5DHC: the locked nucleic acids LCC/LCA/LCG at
+  positions 1–4 of every strand are HETATM and are stripped with the heterogens, leaving 10 of 14 nt
+  per strand). The run succeeds and the waters around them drop out of the reference pool together
+  with them, but that part of the molecule is not modelled. A fix needs force-field parameters for
+  each such residue; out of scope.
+- **Tinker is 10–25× slower than GROMACS** although MD runs on the GPU (`dynamic9`: ~30 s). For
+  1D45 (881 s wall): MobyWat reading the 1000-model, 244 MB text-PDB trajectory twice ~552 s (GROMACS
+  passes a 14 MB `.xtc`: 14 s), `minimize` on the CPU with `OPENMP-THREADS 1` ~259 s over the 5 cycles
+  (`minimize9` is installed but not used), trajectory conversion ~40 s. Each Tinker run also leaves
+  ~1.6 GB on disk (three ~250 MB trajectory PDB copies and an 868 MB `format_pdb.py` rewrite log).
+  Speed only; results are not affected.
+- The pre-flight check counts all crystal waters with B < 30, not MobyWat's 3.5 Å surface subset, so
+  a PDB whose low-B waters all sit away from the target would still run and score 0/0.
+
+### Regression checks (after all fixes)
+
+- `1123_test` X-ray entries on GROMACS (113D, 157D, 1VZK): SRs and `sr_denominator` identical to
+  rows 1/3/5 of `1123_test/research_history.csv` (100×4 / 4, 70×4 / 10, 70.588/64.706/64.706/70.588
+  / 17); 135D and 1A4D are skipped by the pre-flight check.
+- All 15 PDBs (1123_test + 1124_xray) pass `pdb-preprocessor.py --target` + the pipeline's
+  `gmx pdb2gmx`; only 1J9H is touched by fix 2.
+- Protein control 1R6J (`mwdrop.sh … gromacs --final-md-ns 0.002`): SRs 54.144 / 56.906 / 57.459 /
+  53.039, denominator 181, identical to the pre-change `testing/fast/tmp_g` run.
+- `test_pdb_preprocessor.py`: 463D and 1J9H `--target --pdb2gmx`, 1J9H `--reference`, 1PSV_cryst
+  both modes: PASS; the pre-change preprocessor FAILS on 463D (5′-P) and 1J9H (mixed chain).
+
 ## Status after fixes (2026-11-23, later the same day)
 
 **MWDROP now runs DNA and RNA end to end on both engines.** Fixed in the working tree (uncommitted):
@@ -31,8 +110,8 @@ Runtimes are with all four runs in parallel; most of the Tinker time is MobyWat 
   RMSD column identical to before the changes; target `[A]`, RMSD atom `CA`.
 - Patched vs original MobyWat on proteins: all 28 output files byte-identical; CPU time unchanged.
 
-Fix status per issue is in the §6 table. Still open: #7 (wdrop, separate repo) and the reference
-B-factor problem described at the end of §6.
+Fix status per issue is in the §6 table. Since fixed as well: #7 (wdrop `ea759ec`), the "Target CA's"
+label (MobyWat `7495847`) and the reference B-factor problem described at the end of §6.
 
 **Bottom line (original analysis, before the fixes):**
 
@@ -158,7 +237,7 @@ inputs · **Low** = minor accuracy or cosmetic.
 | 4 | High | MobyWat errors exit 0 → stale or missing results accepted as success | both | **yes** (pre-existing) | ✅ fixed in MobyWat (exit 1 on errors) |
 | 5 | Medium | Empty target is never reported (silent exit; would segfault MobyWat) | both | no | ✅ fixed: logged `ERROR`, non-zero return |
 | 6 | Low | A Ca²⁺ named `CA` in the reference would abort Analysis | both | yes (latent) | ✅ fixed in MobyWat (ions named like the atom are skipped) |
-| 7 | Low | wdrop uses 1.70 Å for P instead of 1.80 Å | both | no | open (wdrop repo) |
+| 7 | Low | wdrop uses 1.70 Å for P instead of 1.80 Å | both | no | ✅ fixed in wdrop `ea759ec` |
 | 8 | Low | Protein-only wording in logs and comments | both | — | ✅ fixed |
 
 1. **Critical: target chain detection** (`protein_chain_ids` in `pipeline_common.sh`, used by
@@ -198,15 +277,16 @@ inputs · **Low** = minor accuracy or cosmetic.
 8. **Low: wording.** "protein restraints / protein atom count" in `tinker.sh` logs; "C-alpha RMSD"
    in `research.sh` comments.
 
-**Found while fixing, not yet addressed — reference B-factors are lost.** `pdb-preprocessor.py
+**Found while fixing — reference B-factors were lost (fixed 2026-11-24 in `pdb-preprocessor.py`).** `pdb-preprocessor.py
 --reference` rewrites `system_ref.pdb` through pdbfixer/OpenMM, which writes every B-factor as
 0.00. MobyWat's B-factor limit (`-bmax`, 30 Å²) therefore never excludes a reference water: in
 1VZK 40 of the 60 crystal waters have B ≥ 30, in 1R6J 7 of 237. This affects proteins as well and
-every SR recorded so far. Fixing it (carrying the crystal B-factors through the preprocessor) will
-change SRs and make new rows not comparable with the existing history, so it needs a decision.
+every SR recorded so far. The preprocessor now copies the crystal B-factors back; SRs recorded before
+the fix are not comparable with later ones. On 1VZK the counted reference waters drop from 49 to 17,
+on 483D from 126 to 65.
 
-**Cosmetic, MobyWat:** its log still labels the RMSD-atom count "Target CA's" (it shows 24 `C4'`
-for 1VZK).
+**Cosmetic, MobyWat (fixed in `7495847`):** its log labelled the RMSD-atom count "Target CA's" even
+for `C4'`; it now prints e.g. "Target C4' atoms".
 
 ## 7. How this was tested
 

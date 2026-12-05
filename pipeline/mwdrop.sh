@@ -93,7 +93,7 @@ run_wdrop_and_mm() {
   log "Expected wdrop output: $WDROP_OUTPUT"
   log "Expected mm output: $MM_OUT"
 
-  run_step wdrop --file "${INPUT_PDB_LOCAL}" --sigma 1.8 --weed-dist 3.5 --layers "${WATERS}"
+  run_step wdrop --file "${INPUT_PDB_LOCAL}" --sigma "$WDROP_SIGMA" --weed-dist "$WDROP_WEED_DIST" --layers "${WATERS}"
   require_file "$WDROP_OUTPUT" "wdrop output"
   log "wdrop output found: $WDROP_OUTPUT"
 
@@ -196,6 +196,10 @@ esac
 { [[ "$FINAL_MD_NS" =~ ^[0-9]+(\.[0-9]+)?$ ]] && md_enabled "$FINAL_MD_NS"; } || {
   echo "Error: --final-md-ns must be a positive number in ns (got '$FINAL_MD_NS')" >&2; exit 1; }
 
+# wdrop probe radius / minimal O-O distance (A); env-overridable for parameter sweeps.
+readonly WDROP_SIGMA="${WDROP_SIGMA:-1.8}"
+readonly WDROP_WEED_DIST="${WDROP_WEED_DIST:-3.5}"
+
 readonly ITERATIONS="$LAYERS" # one layer deposited per iteration
 readonly WATERS_LAYERS_PER_RUN=1
 readonly LAYERS INTERMEDIATE_MD_NS FINAL_MD_NS
@@ -210,6 +214,7 @@ log "MODE=$MODE"
 log "LAYERS=$LAYERS (one layer per iteration -> $ITERATIONS iterations)"
 log "INTERMEDIATE_MD_NS=$INTERMEDIATE_MD_NS ns (intermediate iterations; 0 = none)"
 log "FINAL_MD_NS=$FINAL_MD_NS ns (final iteration)"
+log "WDROP_SIGMA=$WDROP_SIGMA WDROP_WEED_DIST=$WDROP_WEED_DIST"
 log "INPUT_DIR=$INPUT_DIR"
 log "REFERENCE_PDB(optional)=$REFERENCE_PDB"
 validate_script_dir_not_input_dir "$1"
