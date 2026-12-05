@@ -17,11 +17,13 @@
 # (testing/research_history.csv by default; override with RESEARCH_CSV). The file
 # is NEVER truncated — it is the long-term performance record, meant to be bulk-
 # loaded into a DB. One row is written per PDB x combo, with columns:
-#   id, pdb_name, engine, layers, intermediate_md_ns, final_md_ns,
+#   id, pdb_name, molecule_type, engine, layers, intermediate_md_ns, final_md_ns,
 #   total_runtime_seconds, rmsd_avg, rmsd_max, sr_mer, sr_ida, sr_ide, sr_pos,
 #   sr_frame_min, sr_frame_max, sr_frame_avg, sr_frame_std,
 #   failure, run_timestamp, commit_hash, cpu, gpu,
 #   matches_mer, matches_ida, matches_ide, matches_pos, sr_denominator
+# molecule_type is protein, nucleic_acid or mixed (protein-DNA/RNA complex), read
+# from the input PDB's ATOM records: CA atoms mark protein, C4' atoms nucleic acid.
 # A PDB with no crystal waters below MobyWat's B-factor limit (NMR or water-less
 # entries) is skipped with a WARNING before any combo runs, and gets no CSV row.
 # Metrics come from: total runtime (last "Total runtime was N seconds" line of
@@ -80,7 +82,7 @@ RESEARCH_CSV="${RESEARCH_CSV:-$SCRIPT_DIR/../testing/research_history.csv}"
 mkdir -p "$(dirname "$RESEARCH_CSV")"
 RESEARCH_CSV="$(cd "$(dirname "$RESEARCH_CSV")" && pwd)/$(basename "$RESEARCH_CSV")"
 
-CSV_HEADER="id,pdb_name,engine,layers,intermediate_md_ns,final_md_ns,total_runtime_seconds,rmsd_avg,rmsd_max,sr_mer,sr_ida,sr_ide,sr_pos,sr_frame_min,sr_frame_max,sr_frame_avg,sr_frame_std,failure,run_timestamp,commit_hash,cpu,gpu,matches_mer,matches_ida,matches_ide,matches_pos,sr_denominator"
+CSV_HEADER="id,pdb_name,molecule_type,engine,layers,intermediate_md_ns,final_md_ns,total_runtime_seconds,rmsd_avg,rmsd_max,sr_mer,sr_ida,sr_ide,sr_pos,sr_frame_min,sr_frame_max,sr_frame_avg,sr_frame_std,failure,run_timestamp,commit_hash,cpu,gpu,matches_mer,matches_ida,matches_ide,matches_pos,sr_denominator"
 
 # Collect the .pdb files to process (top level of INPUT_DIR only).
 PDB_FILES=()
@@ -115,6 +117,26 @@ reference_water_count() {
       if ((res == "HOH" || res == "WAT" || res == "DOD" || res == "H2O") && substr($0, 61, 6) + 0 < bmax) n++
     }
     END { print n + 0 }' "$1"
+}
+
+# Molecule type of the input PDB for the molecule_type column: protein, nucleic_acid,
+# mixed (both), or unknown. Same CA / C4' test as mobywat_rms_atom(), but ATOM records
+# only (first model), so a calcium ion (HETATM CA) or a ligand with a C4' (ATP, NAD,
+# HETATM) does not count.
+molecule_type() {
+  awk '
+    /^ENDMDL/ { exit }
+    /^ATOM/ {
+      name = substr($0, 13, 4); gsub(/ /, "", name)
+      if (name == "CA") prot = 1
+      if (name == "C4'"'"'") na = 1
+    }
+    END {
+      if (prot && na) print "mixed"
+      else if (prot)  print "protein"
+      else if (na)    print "nucleic_acid"
+      else            print "unknown"
+    }' "$1"
 }
 
 # MobyWat match tolerance (-mtol, Å) used for every combo: a predicted water counts
@@ -237,12 +259,12 @@ succ_stats() {
 # ----------------------------------------------------------------------------
 # Append one combo's result as a CSV row. Uses the run-level constants
 # COMMIT_HASH, CPU_INFO, GPU_INFO and the CSV_NEXT_ID counter (incremented here).
-#   $1 pdb_name  $2 engine  $3 layers  $4 intermediate_md_ns
-#   $5 final_md_ns  $6 work dir  $7 analysis (RUN_DIR) dir
+#   $1 pdb_name  $2 molecule_type  $3 engine  $4 layers  $5 intermediate_md_ns
+#   $6 final_md_ns  $7 work dir  $8 analysis (RUN_DIR) dir
 # ----------------------------------------------------------------------------
 append_csv_row() {
-  local pdb_name="$1" engine="$2" layers="$3"
-  local intermediate_md_ns="$4" final_md_ns="$5" work="$6" run_dir="$7"
+  local pdb_name="$1" molecule_type="$2" engine="$3" layers="$4"
+  local intermediate_md_ns="$5" final_md_ns="$6" work="$7" run_dir="$8"
   local log_file="$work/application.LOG"
 
   # --- Total runtime (seconds) --------------------------------------------
@@ -315,9 +337,10 @@ append_csv_row() {
   run_timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
   # Build the row through csv_field so free-text fields (cpu/gpu) stay well-formed.
-  printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+  printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
     "$(csv_field "$CSV_NEXT_ID")" \
     "$(csv_field "$pdb_name")" \
+    "$(csv_field "$molecule_type")" \
     "$(csv_field "$engine")" \
     "$(csv_field "$layers")" \
     "$(csv_field "$intermediate_md_ns")" \
@@ -389,6 +412,8 @@ for SRC_PDB in "${PDB_FILES[@]}"; do
     continue
   fi
   log "$PDBID: $REF_WATERS crystal waters with B < $MOBYWAT_BMAX"
+  MOLECULE_TYPE="$(molecule_type "$SRC_PDB")"
+  log "$PDBID: molecule type $MOLECULE_TYPE"
 
   # Keep a pristine master copy that is NEVER fed to a run.
   ORIGINAL="$PDB_ROOT/$PDBID.original.pdb"
@@ -439,7 +464,7 @@ for SRC_PDB in "${PDB_FILES[@]}"; do
       log "WARNING: $PDBID '$COMBO' failed (rc=$?); recording partial results."
     fi
 
-    append_csv_row "$PDBID" "$ENGINE" "$LAYERS" \
+    append_csv_row "$PDBID" "$MOLECULE_TYPE" "$ENGINE" "$LAYERS" \
       "$INTERMEDIATE_MD_NS" "$FINAL_MD_NS" "$WORK" "$RUN_DIR"
   done
 done
