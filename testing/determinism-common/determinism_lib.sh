@@ -303,7 +303,7 @@ tinker_write_minimize_key() {
   local ARM="$3"
 
   cat > "$KEY_PATH" <<EOF
-RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 2.0
+RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 1.2
 PARAMETERS amber99.prm
 EOF
 
@@ -324,7 +324,7 @@ tinker_write_md_key() {
   cat > "$KEY_PATH" <<EOF
 PARAMETERS amber99.prm
 RANDOMSEED 28480426
-RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 2.4
+RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 1.2
 
 RATTLE
 vdw-cutoff 9.0

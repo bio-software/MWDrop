@@ -132,15 +132,19 @@ fi
 
 log "Solute atom count (heavy+H, before first water in XYZ): ${PROTEIN_ATOMS}"
 
+# Solute restraint, minimization and dynamics alike: 1.2 kcal/mol/A^2 equals the GROMACS
+# pipeline's POSRES (1000 kJ/mol/nm^2 = 2.39 kcal/mol/A^2). The number is half of 2.39
+# because Tinker's restraint energy is k*d^2, while GROMACS uses 1/2*k*d^2.
+# Rows recorded with other values (minimize 2.0; dynamics 300.0 or 2.4) are not comparable.
 cat > "${INPUT_DIR}/minimize.key" <<EOF
-RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 2.0
+RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 1.2
 PARAMETERS amber99.prm
 OPENMP-THREADS 1
 VDW-CUTOFF 9.0
 CHARGE-CUTOFF 9.0
 EOF
 
-log "Generated minimize.key with: RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 2.0, OPENMP-THREADS 1, VDW-CUTOFF 9.0, CHARGE-CUTOFF 9.0"
+log "Generated minimize.key with: RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 1.2, OPENMP-THREADS 1, VDW-CUTOFF 9.0, CHARGE-CUTOFF 9.0"
 
 # 5) Minimization — pass minimize.key so solute restraints are active.
 #    minimize9 reads PARAMETERS from the key file; stdin only needs the gradient criterion.
@@ -157,23 +161,17 @@ FINAL_XYZ=""
 
 if md_enabled "$MD_DURATION"; then
   # Append dynamics-specific settings after minimization completes.
-  # RESTRAIN-POSITION 2.4 kcal/mol/A^2 matches the GROMACS pipeline's POSRES
-  # (1000 kJ/mol/nm^2 = 2.39 kcal/mol/A^2). It replaces the historical 300.0,
-  # which was ~125x stiffer and pinned the Ca-RMSD at ~0.046 A; see
-  # research/tinker_param_investigation (2026-12-23): on 2FMA/2VB1/3E17 the
-  # switch closed 54-88% of the SR gap to GROMACS at unchanged runtime.
-  # Rows recorded with 300.0 are not comparable with later ones.
   cat >> "${INPUT_DIR}/md.key" <<EOF
 PARAMETERS amber99.prm
 RANDOMSEED 28480426
-RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 2.4
+RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 1.2
 
 RATTLE
 VDW-CUTOFF 9.0
 CHARGE-CUTOFF 9.0
 EOF
   echo "ARCHIVE" >> "${INPUT_DIR}/md.key"
-  log "Generated md.key with: RANDOMSEED 28480426, RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 2.4 (trajectory mode: ARCHIVE)"
+  log "Generated md.key with: RANDOMSEED 28480426, RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 1.2 (trajectory mode: ARCHIVE)"
 
   # Tinker9-GPU: two extra key settings required for GPU execution.
   # 1) Beeman integrator (CPU default) is not implemented in Tinker9-GPU — use velocity Verlet.

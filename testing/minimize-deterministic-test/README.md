@@ -63,7 +63,7 @@ force difference into a different search path, so two runs can land on structure
 are close in RMSD but took a visibly different number of iterations to get there — and
 occasionally on genuinely different minima.
 
-Because the protein is position-restrained (`RESTRAIN-POSITION ... 2.0` for Tinker,
+Because the protein is position-restrained (`RESTRAIN-POSITION ... 1.2` for Tinker,
 `-DPOSRES` for GROMACS) and the waters are not, water atoms carry most of the
 variance. The protein-vs-water split in the report makes that visible; a large water
 RMSD next to a near-zero protein RMSD is the expected shape, not a bug.
