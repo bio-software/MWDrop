@@ -60,6 +60,10 @@ def strip_five_prime_phosphates(fixer):
     return stripped
 
 
+# PDBFixer relaxes the atoms it adds with Langevin dynamics when they clash; without a
+# fixed seed every run rebuilds missing loops differently.
+PDBFIXER_SEED = 28480426
+
 DNA_TO_RNA = {"DA": "A", "DC": "C", "DG": "G", "DT": "U", "DU": "U"}
 RNA_TO_DNA = {"A": "DA", "C": "DC", "G": "DG", "U": "DT"}
 # Atoms the converted residue's template lacks; PDBFixer's addMissingAtoms then
@@ -310,7 +314,7 @@ def main():
 
         # Add missing heavy atoms and residues
         fixer.findMissingAtoms()
-        fixer.addMissingAtoms()
+        fixer.addMissingAtoms(seed=PDBFIXER_SEED)
 
         # Target only: the reference never goes through pdb2gmx/pdbxyz, and its
         # 5' phosphates are not used (waters + the CA/C4' fit atoms are).
