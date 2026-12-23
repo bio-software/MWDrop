@@ -88,12 +88,13 @@ run_wdrop_and_mm() {
   local CYCLE_MD_DURATION="$3" # ns for this cycle; >0 runs MD, 0 skips it
   local REFERENCE_PDB_C="$4"
   local RUN_MOBYWAT_C="$5" # 1 on the final iteration (run MobyWat), 0 otherwise
+  local WDROP_SIGMA="$6"
 
   log "Current input: $INPUT_PDB_LOCAL"
   log "Expected wdrop output: $WDROP_OUTPUT"
   log "Expected mm output: $MM_OUT"
 
-  run_step wdrop --file "${INPUT_PDB_LOCAL}" --sigma 1.8 --weed-dist 3.5 --layers "${WATERS}"
+  run_step wdrop --file "${INPUT_PDB_LOCAL}" --sigma "${WDROP_SIGMA}" --weed-dist 3.5 --layers "${WATERS}"
   require_file "$WDROP_OUTPUT" "wdrop output"
   log "wdrop output found: $WDROP_OUTPUT"
 
@@ -272,7 +273,10 @@ for ((I = 1; I <= ITERATIONS; I++)); do
   mkdir -p -- "$RUN_DIR"
   log "Run directory: $RUN_DIR"
 
-  run_wdrop_and_mm "$CURRENT_IN" "$WATERS_LAYERS_PER_RUN" "$CYCLE_MD_DURATION" "$REFERENCE_PDB" "$RUN_MOBYWAT"
+  # The first layer needs a smaller probe to reach buried cavities.
+  if (( I == 1 )); then WDROP_SIGMA=1.2; else WDROP_SIGMA=1.8; fi
+
+  run_wdrop_and_mm "$CURRENT_IN" "$WATERS_LAYERS_PER_RUN" "$CYCLE_MD_DURATION" "$REFERENCE_PDB" "$RUN_MOBYWAT" "$WDROP_SIGMA"
 
   move_everything_except "$RUN_DIR" "${BASE_WHITELIST[@]}"
   require_file "$RUN_DIR/$(basename "$LAST_MM_OUT")" "moved MM result"

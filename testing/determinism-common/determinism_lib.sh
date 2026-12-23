@@ -218,7 +218,7 @@ build_fixture_pdb() {
 
   log "Fixture step 2/3: wdrop --layers 1 (deposit one water layer)"
   ( cd "$FIXTURE_DIR" \
-      && wdrop --file fixture.pdb --sigma 1.8 --weed-dist 3.5 --layers 1 ) \
+      && wdrop --file fixture.pdb --sigma 1.2 --weed-dist 3.5 --layers 1 ) \
     >"$FIXTURE_DIR/wdrop.log" 2>&1 \
     || { cat "$FIXTURE_DIR/wdrop.log" >&2; die "wdrop failed"; }
   [[ -f "$WAT_PDB" ]] || die "wdrop did not produce the expected output: $WAT_PDB"

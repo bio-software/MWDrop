@@ -32,7 +32,7 @@ Every suite builds the same starting structure, once per run:
 ```
 cp <input.pdb> $WORK/fixture/fixture.pdb
 pipeline/pdb-preprocessor.py --target fixture.pdb    # single model, repair atoms, strip waters
-wdrop --file fixture.pdb --sigma 1.8 --weed-dist 3.5 --layers 1
+wdrop --file fixture.pdb --sigma 1.2 --weed-dist 3.5 --layers 1
 pipeline/format_pdb.py fixture_1WAT.pdb              # canonical columns, OW->O, SOL->WAT
 ```
 
