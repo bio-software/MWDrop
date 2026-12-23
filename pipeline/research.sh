@@ -102,6 +102,12 @@ COMBOS=(
   "tinker --layers 5 --intermediate-md-ns 0 --final-md-ns 0.01"
 )
 
+# Override the list above without editing this file: export RESEARCH_COMBOS with one
+# combo per line. Unset leaves COMBOS exactly as written above.
+if [[ -n "${RESEARCH_COMBOS:-}" ]]; then
+  mapfile -t COMBOS <<< "$RESEARCH_COMBOS"
+fi
+
 # MobyWat's B-factor limit (-bmax default): only reference waters below it count,
 # both in the SR denominator and as matches.
 MOBYWAT_BMAX=30
