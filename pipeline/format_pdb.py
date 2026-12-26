@@ -36,6 +36,10 @@ import tempfile
 
 WATER_RESNAMES_TO_WAT = ("001", "002", "SOL")
 
+# Rows logged in detail (before/after) per file. A 1000-frame Tinker trajectory changes
+# millions of water rows, which used to write logs of up to 4 GB. Summary counts stay exact.
+_DETAIL_LOG_CAP = 1000
+
 # PDB coordinates are written as %8.3f -> always exactly 3 fractional digits.
 # Anchoring the decimals to {3} is what disambiguates touching fixed-width fields
 # (0.131|5005.730) and stuck-together negatives (1132.340|-665.460|-4394.330).
@@ -167,6 +171,7 @@ def _new_stats():
         "changed_rows": 0,
         "ow_to_o": 0,
         "res_to_wat": 0,
+        "detail_rows": 0,
     }
 
 
@@ -186,6 +191,17 @@ def _summary_lines(stats):
     ]
 
 
+def _capped_detail(stats, entries):
+    """Return ``entries`` for the first _DETAIL_LOG_CAP rows, one notice, then nothing."""
+    stats["detail_rows"] += 1
+    if stats["detail_rows"] <= _DETAIL_LOG_CAP:
+        return entries
+    if stats["detail_rows"] == _DETAIL_LOG_CAP + 1:
+        return ["[TRUNCATED] details of further rows omitted after %d; the summary counts "
+                "below are complete" % _DETAIL_LOG_CAP]
+    return []
+
+
 def format_record(line, lineno, stats):
     """Process one input line.
 
@@ -197,10 +213,10 @@ def format_record(line, lineno, stats):
 
     if line.startswith("CONECT"):
         stats["removed_conect"] += 1
-        return None, [
+        return None, _capped_detail(stats, [
             "[REMOVED] input_line=%d, atom_serial=-: row starts with CONECT" % lineno,
             "  before: " + line,
-        ]
+        ])
 
     record = line[0:6]
     if record not in ("ATOM  ", "HETATM"):
@@ -223,12 +239,12 @@ def format_record(line, lineno, stats):
         # multi-model trajectory (e.g. Tinker's 1000-frame system_mdl.pdb).
         if changes:
             serial = line[6:11].strip(" ")
-            entries.append(
+            entries = _capped_detail(stats, [
                 "[CHANGED] input_line=%d, atom_serial=%s: %s"
-                % (lineno, serial, "; ".join(changes))
-            )
-            entries.append("  before: " + line)
-            entries.append("  after : " + new_line)
+                % (lineno, serial, "; ".join(changes)),
+                "  before: " + line,
+                "  after : " + new_line,
+            ])
 
     return new_line, entries
 

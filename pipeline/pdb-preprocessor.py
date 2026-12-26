@@ -10,8 +10,9 @@ try:
     from openmm.app import Modeller, PDBFile, Topology
     from openmm.unit import nanometer
 except ImportError:
-    print("[WARNING] PDBFixer not installed; trying without it!", file=sys.stderr)
-    sys.exit(0)
+    print("[ERROR] PDBFixer is not installed in this Python environment; "
+          "run installer/python/pdbfixer.sh", file=sys.stderr)
+    sys.exit(1)
 
 # Standard nucleotide residue names (after PDBFixer's replaceNonstandardResidues).
 NUCLEOTIDE_RESNAMES = {"A", "C", "G", "U", "I", "DA", "DC", "DG", "DT", "DU", "DI"}
