@@ -294,7 +294,7 @@ EOF
   printf '%s\n' "$DIR/$BASE.xyz"
 }
 
-# tinker.sh:129-133. $2 = protein atom count, $3 = arm.
+# tinker.sh step 4 (minimize.key). $2 = protein atom count, $3 = arm.
 # The pipeline ships OPENMP-THREADS 1 here; the `hardened` arm drops it to expose the
 # thread-scheduling non-determinism that line was added to suppress.
 tinker_write_minimize_key() {
@@ -305,6 +305,10 @@ tinker_write_minimize_key() {
   cat > "$KEY_PATH" <<EOF
 RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 1.2
 PARAMETERS amber99.prm
+VDW-CUTOFF 9.0
+CHARGE-CUTOFF 9.0
+NEIGHBOR-LIST
+WRITEOUT 100
 EOF
 
   if [[ "$ARM" == "pipeline" ]]; then
