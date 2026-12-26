@@ -103,7 +103,7 @@ This README assumes the installer lives in a directory structure similar to:
 ```text
 project/
 ├── .venv/
-├── install/
+├── installer/
 │   ├── install.sh
 │   ├── gromacs/install.sh
 │   ├── tinker/install.sh

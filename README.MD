@@ -2,7 +2,7 @@
 
 MWDROP (MobyWat + WDROP) is the pipeline that drives the
 [wdrop](https://github.com/bio-software/wdrop) water placement program, GROMACS/Tinker
-minimization and MD, and MobyWat validation.
+minimization and MD, and MobyWat validation. It works on proteins, DNA, RNA and their complexes.
 
 ## Software components
 
@@ -33,14 +33,14 @@ environment, and external MM/MD engines. Every box below must be available:
 | Component | Role | Provided by |
 | --- | --- | --- |
 | `mwdrop.sh` + `pipeline_common.sh` | Pipeline orchestration (Bash) | this repo (`pipeline/`) |
-| `wdrop` | Places HOH water layers on the protein surface | [bio-software/wdrop](https://github.com/bio-software/wdrop) (C binary, built by the installer) |
+| `wdrop` | Places HOH water layers on the solute surface | [bio-software/wdrop](https://github.com/bio-software/wdrop) (C binary, built by the installer) |
 | C compiler + `make` | Builds the `wdrop` binary | system toolchain |
 | `pdb-preprocessor.py` | Fixes/reduces the input PDB | this repo, needs Python venv |
-| Python venv (`.venv`) + `pdbfixer` | PDB fixing dependency | auto-created by the pipeline |
+| Python venv (`.venv`) + `pdbfixer` | PDB fixing dependency | installer (the pipeline only creates an empty `.venv` if it is missing) |
 | GROMACS (`gmx`) | MM + MD backend (`MODE=gromacs`) | external install |
 | Tinker (`minimize`, `dynamic`, `pdbxyz`, `xyzpdb`, `arcedit`) | MM + MD backend (`MODE=tinker`) | external install |
 | Tinker9-GPU (`dynamic9`) | GPU-accelerated MD (optional, `TINKER_GPU=1`) | external install |
-| `mobywat` | Water prediction/validation on the final iteration | external install |
+| `mobywat` | Water prediction/validation on the final iteration | patched fork [bio-software/MobyWat](https://github.com/bio-software/MobyWat), built by the installer |
 
 ## Install
 - `cd installer && ./install.sh`
@@ -49,13 +49,17 @@ The installer checks for every component above and installs the missing ones. `w
 [bio-software/wdrop](https://github.com/bio-software/wdrop), compiled and installed into `~/bin`; set
 `WDROP_REF` to build a specific branch, tag or commit (see `installer/README.MD`).
 
+MWDROP needs the patched MobyWat fork, not the original 1.1 release. The installer skips MobyWat when any `mobywat`
+is already on the `PATH`, so replace an original release with `bash installer/mobywat/install.sh`.
+
 ## Pipeline scripts
 
-The project includes user-facing pipeline script in `pipeline/`:
+The user-facing scripts are in `pipeline/`: `mwdrop.sh` runs one structure, `research.sh` runs a batch (see
+[Batch runs](#batch-runs)).
 
 # mwdrop.sh
 
-`mwdrop.sh` is a Bash pipeline wrapper for running `wdrop` and molecular mechanics minimization on a PDB file. It deposits water layers around the protein one layer at a time and relaxes the structure over a deposit-and-minimize iteration per layer, controlled by the `--layers`, `--intermediate-md-ns`, and `--final-md-ns` flags.
+`mwdrop.sh` is a Bash pipeline wrapper for running `wdrop` and molecular mechanics minimization on a PDB file. It deposits water layers around the solute (protein, DNA or RNA) one layer at a time and relaxes the structure over a deposit-and-minimize iteration per layer, controlled by the `--layers`, `--intermediate-md-ns`, and `--final-md-ns` flags.
 
 ## Usage
 
@@ -110,6 +114,13 @@ Examples:
 - Default (`--layers 5`, `--intermediate-md-ns 0`): 5 iterations of 1 layer each; iterations 1–4 are minimize-only, iteration 5 adds MD + MobyWat.
 - `--layers 5 --intermediate-md-ns 0.1`: iterations 1–4 run minimize + a short (0.1 ns) MD, iteration 5 runs the longer MD + MobyWat.
 
+## Environment variables
+
+- `TINKER_GPU=1` — run the Tinker MD step with Tinker9-GPU (`dynamic9`).
+- `MWDROP_KEEP_IONS=0` — remove crystal ions. By default Mg, Na, K, Ca, Zn and Cl ions are kept; all other heterogens and the waters are always removed from the input.
+- `MOBYWAT_MTOL` — MobyWat match tolerance in Å (default `1.5`).
+- `MOBYWAT_DEBUG=1` — with a reference PDB, also run MobyWat's Analysis mode, which writes per-frame success rates to `O_system_succ.txt`.
+
 ## Output
 
 - Log file: `application.LOG` in the input file directory.
@@ -119,7 +130,7 @@ Examples:
 ## Workflow
 
 1. Validate arguments and normalize the input PDB path.
-2. Fix the input PDB (add missing atoms/residues), strip existing waters, and reduce it to a single model.
+2. Fix the input PDB (add missing atoms/residues), strip existing waters and heterogens except crystal ions, and reduce it to a single model.
 3. For each iteration: run `wdrop` to deposit one water layer, then minimize with the selected backend. When `--intermediate-md-ns > 0`, each intermediate iteration also runs an MD; the final iteration always runs MD and MobyWat.
 4. Collect and organize each iteration's output files into its run directory.
 5. Write progress and runtime information to `application.LOG`.
@@ -132,6 +143,8 @@ This script expects the following helper files in the same script directory:
 - `pdb-preprocessor.py` (PDB fixing, water stripping, single-model reduction)
 - `gromacs.sh` / `tinker.sh` (MM/MD backends)
 - `format_pdb.py` (used by the backends to canonicalize PDB columns)
+- `amber99.prm` (Tinker force field parameters)
+- `add-mobywat-analysis-params.sh`, `remove-ter-id.sh` (prepare the reference PDB for MobyWat)
 
 It also expects the `wdrop` executable to be available in `PATH`.
 
@@ -146,24 +159,45 @@ It also expects the `wdrop` executable to be available in `PATH`.
 The script exits immediately on error and writes a failure message to the log with the line number and exit code. On completion, it logs the total runtime in seconds.
 
 ## requirements:
-- python with pdbfixer installed (`pip install pdbfixer`; the pipeline also auto-creates a `.venv` with it)
+- python with pdbfixer installed in the repo's `.venv` (run `installer/python/pdbfixer.sh`); without it the pipeline stops with an error
 - linux or WSL
 - C compiler
 - tinker installed and on path
 - gromacs installed and on path
+- wdrop and the patched MobyWat installed and on path
 
 ## Understanding the output
 
 ### Gromacs mode
 - Gromacs mode will produce .gro and .xtc files
-- load both files to Pymol and run `zoom mobywat_input` command to find it
+- in the final iteration's directory, load `system_tpy.pdb` and then `system.xtc` into it in Pymol, and run `zoom system_tpy` to find it
 - use `show spheres` to see the water molecules
 
 ### Tinker mode
-- Tinker mode will produce PDB file (multiple models)
+- Tinker mode will produce a PDB file with multiple models, `system_mdl.pdb`, in the final iteration's directory
 - load the PDB file to Pymol
 - use `show spheres` to see the water molecules
 
+### MobyWat results
+With a reference PDB, the final iteration's directory also holds:
+- `O_system_mtMER.lst`, `O_system_mtIDa.lst`, `O_system_mtIDe.lst`, `O_system_mtPOS.lst` — predicted waters matched to the reference, one file per clustering method. The `SR` line is the success rate: the percentage of reference waters that were found.
+- `O_system_rmst.txt` — RMSD of the solute in each frame
+- `O_system.log` — MobyWat's log, including the number of reference waters used
+
+## Batch runs
+
+```bash
+./pipeline/research.sh <INPUT_DIR> <OUTPUT_DIR>
+```
+
+Runs every `.pdb` in `INPUT_DIR` with each engine/flag combination in the script's `COMBOS` list, and appends one row
+per run (runtime, RMSD, success rates) to a CSV file. PDB files without usable crystal waters are skipped.
+
+- `RESEARCH_COMBOS` — replaces the `COMBOS` list, one combination per line, e.g. `gromacs --layers 5 --final-md-ns 0.1`
+- `RESEARCH_CSV` — the CSV file to append to (default `testing/research_history.csv`)
+
+`pipeline/add_sr_counts.py <OUTPUT_DIR> <CSV> [--dry-run]` adds the raw match counts to CSV files recorded before
+those columns existed.
 
 ## Acknowledgments
 
