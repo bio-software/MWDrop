@@ -142,9 +142,11 @@ PARAMETERS amber99.prm
 OPENMP-THREADS 1
 VDW-CUTOFF 9.0
 CHARGE-CUTOFF 9.0
+NEIGHBOR-LIST
+WRITEOUT 100
 EOF
 
-log "Generated minimize.key with: RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 1.2, OPENMP-THREADS 1, VDW-CUTOFF 9.0, CHARGE-CUTOFF 9.0"
+log "Generated minimize.key with: RESTRAIN-POSITION -1 ${PROTEIN_ATOMS} 1.2, OPENMP-THREADS 1, VDW-CUTOFF 9.0, CHARGE-CUTOFF 9.0, NEIGHBOR-LIST, WRITEOUT 100"
 
 # 5) Minimization — pass minimize.key so solute restraints are active.
 #    minimize9 reads PARAMETERS from the key file; stdin only needs the gradient criterion.
