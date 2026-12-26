@@ -90,8 +90,8 @@ Prediction-only branch (no reference): same `trjconv -fit` group 3 + `ensure_cha
 | T1 | `format_pdb.py` | ✅ | |
 | T3 | `pdbxyz` with `amber99.prm` | ✅ | 1160 atoms, **0 untyped (type 0) atoms**; 758 solute atoms — same count as GROMACS. |
 | T4 | Restraint atom count (atoms before first `OW`/`HW`) | ✅ | 758 — solute-agnostic logic, covers DNA incl. H. (Log text still says "protein atoms".) |
-| T5 | `minimize` (`RESTRAIN-POSITION -1 N 2.0`) | ✅ | All 5 iterations: *"LBFGS — Normal Termination due to SmallGrad"*. |
-| T6 | `dynamic` MD (`RESTRAIN-POSITION -1 N 300.0`) | ✅ | 0.01 ns, 1000 frames, rc=0 (6 min 40 s on CPU). Frames stay in the crystal coordinate frame (no recentring), which is what MobyWat needs. |
+| T5 | `minimize` (`RESTRAIN-POSITION -1 N 2.0`) | ✅ | All 5 iterations: *"LBFGS — Normal Termination due to SmallGrad"*. The pipeline has since moved to a restraint of 1.2. |
+| T6 | `dynamic` MD (`RESTRAIN-POSITION -1 N 300.0`) | ✅ | 0.01 ns, 1000 frames, rc=0 (6 min 40 s on CPU). Frames stay in the crystal coordinate frame (no recentring), which is what MobyWat needs. The pipeline has since moved to a restraint of 1.2. |
 | T7–T11 | `arcedit`, `xyzpdb`, multi-model PDB, `format_pdb.py` | ✅ | All rc=0; `system_mdl.pdb` (1000 models, chains A/B, waters blank chain) written. |
 | T12 | `pdb-preprocessor.py --reference` | ✅ | `system_ref.pdb`: chains A/B, 60 HOH, ligand and Mg²⁺ removed, no `CA`-prefixed atom names. |
 | T12 | `mobywat_target_spec` (trajectory + reference) | ❌ | **Failure point, confirmed in the run:** the log ends right after `pdb-preprocessor.py --reference` with no error line; `tinker.sh` exits rc=1 (§1). `research.sh` records `failure=1`. |
